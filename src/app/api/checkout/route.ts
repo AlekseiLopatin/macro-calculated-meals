@@ -2,10 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import Omise from "omise";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculatePrice } from "@/lib/pricing";
-import { calculateMacros } from "@/lib/nutrition";
-import { getAllSampleMealsNutrition } from "@/lib/meals";
-import { composeSubscriptionPlan, PlanVariant } from "@/lib/weekPlan";
-import type { CaloriePlan, Duration, ProteinPlan, Restriction } from "@/lib/nutrition";
+import { getWeeklyMenuNutrition } from "@/lib/weeklyMenu";
+import { composeSubscriptionPlan } from "@/lib/weekPlan";
+import type { CaloriePlan, Duration, MenuType, Restriction } from "@/lib/nutrition";
 
 interface CheckoutBody {
   fullName: string;
@@ -21,10 +20,9 @@ interface CheckoutBody {
   };
   duration: Duration;
   calories: CaloriePlan;
-  proteinPlan: ProteinPlan;
-  bodyWeightKg: number;
+  menuType: MenuType;
+  includeSunday: boolean;
   restrictions: Restriction[];
-  planVariant: PlanVariant;
   paymentMethod: "card" | "promptpay";
   omiseToken?: string; // required when paymentMethod === "card"
   referralCode?: string;
@@ -42,10 +40,11 @@ function validate(body: Partial<CheckoutBody>): string | null {
   if (!isNonEmptyString(body.address?.city)) return "City is required.";
   if (!isNonEmptyString(body.address?.province)) return "Province is required.";
   if (!isNonEmptyString(body.address?.postalCode)) return "Postal code is required.";
-  if (!body.duration || !body.calories || !body.proteinPlan || !body.bodyWeightKg) {
+  if (!body.duration || !body.calories) {
     return "Plan selection is incomplete.";
   }
-  if (body.planVariant !== "recommended" && body.planVariant !== "saver") return "Invalid plan variant.";
+  if (body.menuType !== "full" && body.menuType !== "lunchOnly") return "Invalid menu type.";
+  if (typeof body.includeSunday !== "boolean") return "Invalid Sunday preference.";
   if (body.paymentMethod !== "card" && body.paymentMethod !== "promptpay") return "Invalid payment method.";
   if (body.paymentMethod === "card" && !isNonEmptyString(body.omiseToken)) {
     return "Missing card token.";
@@ -75,22 +74,26 @@ export async function POST(req: NextRequest) {
   }
   const checkout = body as CheckoutBody;
 
-  const { total, discountPct, days } = calculatePrice(checkout.calories, checkout.duration);
-  const { proteinG } = calculateMacros(checkout.calories, checkout.proteinPlan, checkout.bodyWeightKg);
-
-  const mealsNutrition = await getAllSampleMealsNutrition();
-  const plan = composeSubscriptionPlan(
-    mealsNutrition,
+  const { total, discountPct, days } = calculatePrice(
     checkout.calories,
-    proteinG,
-    checkout.restrictions,
-    checkout.planVariant,
-    days
+    checkout.duration,
+    checkout.menuType,
+    checkout.includeSunday
   );
 
-  if (!plan) {
+  const weeklyMenu = await getWeeklyMenuNutrition();
+  const plan = composeSubscriptionPlan(
+    weeklyMenu,
+    checkout.calories,
+    checkout.restrictions,
+    days,
+    checkout.menuType,
+    checkout.includeSunday
+  );
+
+  if (plan.hasConflicts) {
     return NextResponse.json(
-      { error: "No meal combination fits these restrictions yet — try relaxing one." },
+      { error: "This week's fixed menu includes a dish that conflicts with your restrictions — try relaxing one." },
       { status: 422 }
     );
   }
@@ -167,10 +170,9 @@ export async function POST(req: NextRequest) {
       delivery_address_id: address.id,
       duration: checkout.duration,
       calories: checkout.calories,
-      protein_plan: checkout.proteinPlan,
-      body_weight_kg: checkout.bodyWeightKg,
+      menu_type: checkout.menuType,
+      include_sunday: checkout.includeSunday,
       restrictions: checkout.restrictions,
-      plan_variant: checkout.planVariant,
       total_thb: total,
       discount_pct: discountPct,
       referral_code_used: checkout.referralCode ?? null,
@@ -188,9 +190,14 @@ export async function POST(req: NextRequest) {
     plan.days.map((d) => ({
       order_id: order.id,
       day_number: d.dayNumber,
-      breakfast_meal_id: d.entries.find((e) => e.slot === "breakfast")!.meal.meal.id,
-      lunch_meal_id: d.entries.find((e) => e.slot === "lunch")!.meal.meal.id,
-      dinner_meal_id: d.entries.find((e) => e.slot === "dinner")!.meal.meal.id,
+      week_day: d.weekDay,
+      dishes: d.entries.map((e) => ({
+        slot: e.slot,
+        dishId: e.dish.dish.id,
+        kcal: e.scaledKcal,
+        proteinG: e.scaledProteinG,
+        grams: e.scaledGrams,
+      })),
       total_kcal: d.totalKcal,
       total_protein_g: d.totalProteinG,
       total_cost_thb: d.totalCostTHB,

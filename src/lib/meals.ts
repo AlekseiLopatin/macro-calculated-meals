@@ -50,7 +50,26 @@ export const SAMPLE_MEALS: Meal[] = [
       },
       { fdcId: 171413, description: "Oil, olive, salad or cooking", label: "Olive oil", grams: 10 },
     ],
-    restrictions: ["gluten-free", "lactose-free", "sugar-free", "eggs-free", "fish-free", "spicy-free"],
+    restrictions: [
+      "gluten-free",
+      "lactose-free",
+      "sugar-free",
+      "eggs-free",
+      "fish-free",
+      "spicy-free",
+      "nut-free",
+      "honey-free",
+      "seafood-free",
+      "mustard-free",
+      "dessert-free",
+      "pork-free",
+      "red-meat-free",
+      "mushroom-free",
+      "onion-free",
+      "pasta-free",
+      "potato-free",
+      "bread-free",
+    ],
   },
   {
     id: "salmon-sweet-potato",
@@ -77,7 +96,27 @@ export const SAMPLE_MEALS: Meal[] = [
         grams: 80,
       },
     ],
-    restrictions: ["gluten-free", "lactose-free", "sugar-free", "meat-free", "eggs-free", "spicy-free"],
+    restrictions: [
+      "gluten-free",
+      "lactose-free",
+      "sugar-free",
+      "meat-free",
+      "eggs-free",
+      "spicy-free",
+      "nut-free",
+      "honey-free",
+      "seafood-free",
+      "mustard-free",
+      "dessert-free",
+      "pork-free",
+      "red-meat-free",
+      "poultry-free",
+      "mushroom-free",
+      "onion-free",
+      "rice-free",
+      "pasta-free",
+      "bread-free",
+    ],
   },
   {
     id: "egg-veggie-scramble",
@@ -104,7 +143,28 @@ export const SAMPLE_MEALS: Meal[] = [
         grams: 50,
       },
     ],
-    restrictions: ["gluten-free", "lactose-free", "sugar-free", "meat-free", "fish-free", "spicy-free"],
+    restrictions: [
+      "gluten-free",
+      "lactose-free",
+      "sugar-free",
+      "meat-free",
+      "fish-free",
+      "spicy-free",
+      "nut-free",
+      "honey-free",
+      "seafood-free",
+      "mustard-free",
+      "dessert-free",
+      "pork-free",
+      "red-meat-free",
+      "poultry-free",
+      "mushroom-free",
+      "onion-free",
+      "rice-free",
+      "pasta-free",
+      "potato-free",
+      "bread-free",
+    ],
   },
   {
     id: "quinoa-black-bean-bowl",
@@ -140,6 +200,20 @@ export const SAMPLE_MEALS: Meal[] = [
       "eggs-free",
       "fish-free",
       "spicy-free",
+      "nut-free",
+      "honey-free",
+      "seafood-free",
+      "mustard-free",
+      "dessert-free",
+      "pork-free",
+      "red-meat-free",
+      "poultry-free",
+      "mushroom-free",
+      "onion-free",
+      "rice-free",
+      "pasta-free",
+      "potato-free",
+      "bread-free",
     ],
   },
 ];
@@ -148,13 +222,6 @@ export interface IngredientResult {
   label: string;
   grams: number;
   nutrients: IngredientNutrients | null; // null if the USDA lookup failed
-}
-
-export interface MealNutrition {
-  meal: Meal;
-  totals: IngredientNutrients;
-  ingredients: IngredientResult[];
-  costTHB: number; // placeholder estimate — see ingredientCosts.ts
 }
 
 function scale(per100g: IngredientNutrients, grams: number): IngredientNutrients {
@@ -174,17 +241,25 @@ function sum(list: IngredientNutrients[]): IngredientNutrients {
   return totals;
 }
 
-function estimateCostTHB(meal: Meal): number {
-  const total = meal.ingredients.reduce((acc, ing) => {
+function estimateCostTHB(ingredients: MealIngredient[]): number {
+  const total = ingredients.reduce((acc, ing) => {
     const per100g = INGREDIENT_COST_THB_PER_100G[ing.fdcId] ?? 0;
     return acc + (per100g * ing.grams) / 100;
   }, 0);
   return Math.round(total);
 }
 
-export async function computeMealNutrition(meal: Meal): Promise<MealNutrition> {
-  const ingredients = await Promise.all(
-    meal.ingredients.map(async (ing): Promise<IngredientResult> => {
+/**
+ * Resolves a list of ingredients (fdcId + grams) into totals + per-ingredient
+ * breakdown + estimated cost. Shared by sample meals, the dish constructor's
+ * ingredient library, and the fixed weekly menu (weeklyMenu.ts) so all three
+ * compute nutrition the same way.
+ */
+export async function computeIngredientsNutrition(
+  ingredients: MealIngredient[]
+): Promise<{ totals: IngredientNutrients; ingredients: IngredientResult[]; costTHB: number }> {
+  const resolvedIngredients = await Promise.all(
+    ingredients.map(async (ing): Promise<IngredientResult> => {
       try {
         const per100g = await getIngredientNutrientsByFdcId(ing.fdcId);
         return { label: ing.label, grams: ing.grams, nutrients: scale(per100g, ing.grams) };
@@ -194,12 +269,8 @@ export async function computeMealNutrition(meal: Meal): Promise<MealNutrition> {
     })
   );
 
-  const resolved = ingredients.map((i) => i.nutrients).filter((n): n is IngredientNutrients => n !== null);
+  const resolved = resolvedIngredients.map((i) => i.nutrients).filter((n): n is IngredientNutrients => n !== null);
   const totals = sum(resolved);
 
-  return { meal, totals, ingredients, costTHB: estimateCostTHB(meal) };
-}
-
-export async function getAllSampleMealsNutrition(): Promise<MealNutrition[]> {
-  return Promise.all(SAMPLE_MEALS.map(computeMealNutrition));
+  return { totals, ingredients: resolvedIngredients, costTHB: estimateCostTHB(ingredients) };
 }

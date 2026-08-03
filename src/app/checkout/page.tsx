@@ -1,7 +1,7 @@
-import { getAllSampleMealsNutrition } from "@/lib/meals";
+import { getWeeklyMenuNutrition } from "@/lib/weeklyMenu";
 import CheckoutView from "@/components/CheckoutView";
 
 export default async function CheckoutPage() {
-  const meals = await getAllSampleMealsNutrition();
-  return <CheckoutView meals={meals} />;
+  const menu = await getWeeklyMenuNutrition();
+  return <CheckoutView menu={menu} />;
 }

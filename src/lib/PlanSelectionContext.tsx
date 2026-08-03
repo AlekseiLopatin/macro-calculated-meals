@@ -1,19 +1,20 @@
 "use client";
 
 import { createContext, useContext, useMemo, useState } from "react";
-import { CaloriePlan, Duration, ProteinPlan, Restriction } from "./nutrition";
+import { CaloriePlan, Duration, MenuType, Restriction } from "./nutrition";
 
 interface PlanSelectionValue {
   duration: Duration;
   setDuration: (d: Duration) => void;
   calories: CaloriePlan;
   setCalories: (c: CaloriePlan) => void;
-  proteinPlan: ProteinPlan;
-  setProteinPlan: (p: ProteinPlan) => void;
-  bodyWeightKg: number;
-  setBodyWeightKg: (n: number) => void;
+  menuType: MenuType;
+  setMenuType: (m: MenuType) => void;
+  includeSunday: boolean;
+  setIncludeSunday: (v: boolean) => void;
   restrictions: Set<Restriction>;
   toggleRestriction: (r: Restriction) => void;
+  clearRestrictions: () => void;
 }
 
 const PlanSelectionContext = createContext<PlanSelectionValue | null>(null);
@@ -21,8 +22,8 @@ const PlanSelectionContext = createContext<PlanSelectionValue | null>(null);
 export function PlanSelectionProvider({ children }: { children: React.ReactNode }) {
   const [duration, setDuration] = useState<Duration>("1month");
   const [calories, setCalories] = useState<CaloriePlan>(2000);
-  const [proteinPlan, setProteinPlan] = useState<ProteinPlan>(1.5);
-  const [bodyWeightKg, setBodyWeightKg] = useState(70);
+  const [menuType, setMenuType] = useState<MenuType>("full");
+  const [includeSunday, setIncludeSunday] = useState(false);
   const [restrictions, setRestrictions] = useState<Set<Restriction>>(new Set());
 
   const toggleRestriction = (r: Restriction) => {
@@ -34,20 +35,23 @@ export function PlanSelectionProvider({ children }: { children: React.ReactNode 
     });
   };
 
+  const clearRestrictions = () => setRestrictions(new Set());
+
   const value = useMemo(
     () => ({
       duration,
       setDuration,
       calories,
       setCalories,
-      proteinPlan,
-      setProteinPlan,
-      bodyWeightKg,
-      setBodyWeightKg,
+      menuType,
+      setMenuType,
+      includeSunday,
+      setIncludeSunday,
       restrictions,
       toggleRestriction,
+      clearRestrictions,
     }),
-    [duration, calories, proteinPlan, bodyWeightKg, restrictions]
+    [duration, calories, menuType, includeSunday, restrictions]
   );
 
   return <PlanSelectionContext.Provider value={value}>{children}</PlanSelectionContext.Provider>;

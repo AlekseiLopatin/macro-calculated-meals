@@ -39,10 +39,13 @@ export interface Dictionary {
       "2months": string;
     };
     dailyCaloriePlan: string;
-    proteinPlan: string;
-    proteinPlanOption: string; // template: {value}g / kg bodyweight
-    yourBodyweight: string;
-    kg: string;
+    menuType: string;
+    menuTypeOptions: {
+      full: string;
+      lunchOnly: string;
+    };
+    includeSunday: string;
+    includeSundayNote: string;
     dietaryRestrictions: string;
     restrictions: {
       "gluten-free": string;
@@ -52,7 +55,33 @@ export interface Dictionary {
       "eggs-free": string;
       "fish-free": string;
       "spicy-free": string;
+      "nut-free": string;
+      "honey-free": string;
+      "seafood-free": string;
+      "mustard-free": string;
+      "dessert-free": string;
+      "pork-free": string;
+      "red-meat-free": string;
+      "poultry-free": string;
+      "mushroom-free": string;
+      "onion-free": string;
+      "rice-free": string;
+      "pasta-free": string;
+      "potato-free": string;
+      "bread-free": string;
     };
+    restrictionCategories: {
+      allergens: string;
+      desserts: string;
+      meatFish: string;
+      vegetables: string;
+      staples: string;
+    };
+    restrictionsButton: string; // template: {count} preferences selected
+    restrictionsHeading: string; // template: {count} preferences selected
+    clearAll: string;
+    applySettings: string;
+    restrictionsUnsatisfiable: string; // template: {slots} — e.g. "breakfast, snack"
   };
   dashboard: {
     yourDailyPlan: string;
@@ -96,15 +125,13 @@ export interface Dictionary {
     totalLabel: string;
     saveAmount: string; // template: Save {amount} vs Recommended
   };
-  constructor: {
+  weeklyMenu: {
     eyebrow: string;
     heading: string;
     subhead: string;
-    chooseProtein: string;
-    chooseBase: string;
-    chooseVegetables: string;
-    chooseExtras: string;
-    yourBowl: string;
+    dayLabel: string; // template: Day {number}
+    slotSnack: string;
+    dailyTotalLabel: string;
   };
   footer: {
     rights: string;
@@ -126,7 +153,7 @@ export interface Dictionary {
     postalCode: string;
     deliveryNotes: string;
     orderSummaryHeading: string;
-    planLine: string; // template: {calories} kcal · {protein}g/kg protein · {duration}
+    planLine: string; // template: {calories} kcal · {menuType} · {duration}
     deliveryScheduleHeading: string;
     deliveryDropLabel: string; // template: Delivery {number} · {date} · Days {days}
     paymentHeading: string;

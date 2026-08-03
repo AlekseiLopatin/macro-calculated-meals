@@ -1,35 +1,70 @@
 export type CaloriePlan = 1800 | 2000 | 2200 | 2500 | 3000;
-export type ProteinPlan = 1 | 1.5 | 2; // grams per kg bodyweight
 export type Duration = "1week" | "2weeks" | "3weeks" | "1month" | "2months";
+export type MenuType = "full" | "lunchOnly";
 export type Restriction =
+  // allergens
   | "gluten-free"
   | "lactose-free"
-  | "sugar-free"
-  | "meat-free"
   | "eggs-free"
+  | "nut-free"
+  | "honey-free"
+  | "seafood-free"
+  | "mustard-free"
+  // desserts, baking & sugar
+  | "sugar-free"
+  | "dessert-free"
+  // meat & fish
+  | "meat-free"
+  | "pork-free"
+  | "red-meat-free"
+  | "poultry-free"
   | "fish-free"
-  | "spicy-free";
+  // vegetables
+  | "spicy-free"
+  | "mushroom-free"
+  | "onion-free"
+  // staples
+  | "rice-free"
+  | "pasta-free"
+  | "potato-free"
+  | "bread-free";
+
+export type RestrictionCategoryId = "allergens" | "desserts" | "meatFish" | "vegetables" | "staples";
+
+export interface RestrictionCategory {
+  id: RestrictionCategoryId;
+  restrictions: Restriction[];
+}
+
+// Grouping used by the categorized exclusion picker — mirrors how a kitchen
+// actually organizes "things to leave out" (allergens vs. staple swaps vs.
+// meat/fish specifics) rather than one flat list.
+export const RESTRICTION_CATEGORIES: RestrictionCategory[] = [
+  {
+    id: "allergens",
+    restrictions: ["gluten-free", "lactose-free", "eggs-free", "nut-free", "honey-free", "seafood-free", "mustard-free"],
+  },
+  { id: "desserts", restrictions: ["sugar-free", "dessert-free"] },
+  { id: "meatFish", restrictions: ["meat-free", "pork-free", "red-meat-free", "poultry-free", "fish-free"] },
+  { id: "vegetables", restrictions: ["spicy-free", "mushroom-free", "onion-free"] },
+  { id: "staples", restrictions: ["rice-free", "pasta-free", "potato-free", "bread-free"] },
+];
 
 export const CALORIE_PLANS: CaloriePlan[] = [1800, 2000, 2200, 2500, 3000];
-export const PROTEIN_PLANS: ProteinPlan[] = [1, 1.5, 2];
 
-export const DURATIONS: { id: Duration; days: number }[] = [
-  { id: "1week", days: 7 },
-  { id: "2weeks", days: 14 },
-  { id: "3weeks", days: 21 },
-  { id: "1month", days: 30 },
-  { id: "2months", days: 60 },
+// Weeks rather than raw days — the fixed weekly menu (and the optional
+// Sunday day-off) means "how many weeks" is the meaningful unit now.
+export const DURATIONS: { id: Duration; weeks: number }[] = [
+  { id: "1week", weeks: 1 },
+  { id: "2weeks", weeks: 2 },
+  { id: "3weeks", weeks: 3 },
+  { id: "1month", weeks: 4 },
+  { id: "2months", weeks: 8 },
 ];
 
-export const RESTRICTIONS: { id: Restriction }[] = [
-  { id: "gluten-free" },
-  { id: "lactose-free" },
-  { id: "sugar-free" },
-  { id: "meat-free" },
-  { id: "eggs-free" },
-  { id: "fish-free" },
-  { id: "spicy-free" },
-];
+export const RESTRICTIONS: { id: Restriction }[] = RESTRICTION_CATEGORIES.flatMap((c) =>
+  c.restrictions.map((id) => ({ id }))
+);
 
 export interface MacroBreakdown {
   calories: number;
@@ -71,16 +106,17 @@ const MICRO_REFERENCE_AT_2000KCAL: MicronutrientTargets = {
   folateMcg: 400,
 };
 
+// A high-protein split that doesn't need a bodyweight input: protein and fat
+// each get a fixed share of calories, carbs fill the remainder. Removes the
+// g/kg-bodyweight decision from the customer entirely while still reading as
+// "high protein" at every calorie tier.
+const PROTEIN_CALORIE_SHARE = 0.3;
 const FAT_CALORIE_SHARE = 0.3; // 30% of total calories, standard moderate-fat target
 const FIBER_PER_1000_KCAL = 14; // Institute of Medicine guideline
 
-export function calculateMacros(
-  calories: CaloriePlan,
-  proteinPlan: ProteinPlan,
-  bodyWeightKg: number
-): MacroBreakdown {
-  const proteinG = Math.round(proteinPlan * bodyWeightKg);
-  const proteinKcal = proteinG * 4;
+export function calculateMacros(calories: CaloriePlan): MacroBreakdown {
+  const proteinKcal = Math.round(calories * PROTEIN_CALORIE_SHARE);
+  const proteinG = Math.round(proteinKcal / 4);
 
   const fatKcal = Math.round(calories * FAT_CALORIE_SHARE);
   const fatG = Math.round(fatKcal / 9);

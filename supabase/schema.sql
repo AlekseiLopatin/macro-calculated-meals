@@ -1,4 +1,14 @@
 -- Run this in the Supabase project's SQL editor (Dashboard > SQL Editor > New query).
+--
+-- MIGRATING an existing project from an earlier version of this schema (no
+-- real orders exist yet, so this is a safe drop + recreate):
+--   drop table if exists order_day_plans;
+--   alter table orders drop column if exists plan_variant;
+--   alter table orders drop column if exists protein_plan;
+--   alter table orders drop column if exists body_weight_kg;
+--   alter table orders add column if not exists menu_type text not null default 'full';
+--   alter table orders add column if not exists include_sunday boolean not null default false;
+-- Then re-run the order_day_plans create statement below.
 
 create table if not exists waitlist (
   id uuid primary key default gen_random_uuid(),
@@ -51,10 +61,9 @@ create table if not exists orders (
   delivery_address_id uuid not null references delivery_addresses(id),
   duration text not null, -- Duration id, e.g. "1week"
   calories integer not null,
-  protein_plan numeric not null,
-  body_weight_kg numeric not null,
+  menu_type text not null default 'full', -- 'full' | 'lunchOnly'
+  include_sunday boolean not null default false,
   restrictions text[] not null default '{}',
-  plan_variant text not null, -- 'recommended' | 'saver'
   total_thb integer not null,
   discount_pct integer not null default 0,
   referral_code_used text,
@@ -69,9 +78,11 @@ create table if not exists order_day_plans (
   id uuid primary key default gen_random_uuid(),
   order_id uuid not null references orders(id) on delete cascade,
   day_number integer not null,
-  breakfast_meal_id text not null,
-  lunch_meal_id text not null,
-  dinner_meal_id text not null,
+  week_day text not null, -- 'mon'..'sun' — which fixed weekly-menu day this maps to
+  -- [{ slot, dishId, kcal, proteinG, grams }, ...] — jsonb rather than fixed
+  -- per-slot columns so the fixed menu can add slots (2nd breakfast, protein
+  -- shake) for higher calorie tiers without a schema change.
+  dishes jsonb not null,
   total_kcal integer not null,
   total_protein_g numeric not null,
   total_cost_thb integer not null

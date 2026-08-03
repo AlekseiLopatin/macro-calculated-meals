@@ -1,11 +1,35 @@
-import { MealNutrition } from "./meals";
-import { Restriction } from "./nutrition";
-import { DayPlan, DayPlanEntry } from "./dayPlan";
+/**
+ * SUPERSEDED — see the deprecation note at the top of weeklyMenu.ts. This
+ * file's DeliveryDrop/buildDeliverySchedule/DROP_SIZE_DAYS model a courier
+ * schedule for a physical meal-delivery business that no longer exists in
+ * the asset-light pivot. composeSubscriptionPlan's restriction handling
+ * (flag-and-block instead of filter-and-substitute) is the exact bug that
+ * motivated mealPlanGenerator.ts's design — don't extend this file, use
+ * generateMealPlan() instead.
+ *
+ * Still imported by the pre-pivot UI (CheckoutView, api/checkout/route.ts)
+ * — left in place until that layer is rewired onto the new engine.
+ */
+import { MenuType, Restriction } from "./nutrition";
+import { WeekDay, WeeklyDishNutrition, WeeklySlot, WEEKLY_SLOTS } from "./weeklyMenu";
 
-export type PlanVariant = "recommended" | "saver";
+export interface SubscriptionDayEntry {
+  slot: WeeklySlot;
+  dish: WeeklyDishNutrition;
+  scaledKcal: number;
+  scaledProteinG: number;
+  scaledGrams: number;
+}
 
-export interface SubscriptionDayPlan extends DayPlan {
-  dayNumber: number; // 1-indexed, from the start of the subscription
+export interface SubscriptionDayPlan {
+  dayNumber: number; // 1-indexed from the start of the subscription
+  weekDay: WeekDay;
+  date: string; // ISO calendar date this meal-day is actually delivered
+  entries: SubscriptionDayEntry[];
+  totalKcal: number;
+  totalProteinG: number;
+  totalCostTHB: number;
+  hasExcludedIngredient: boolean;
 }
 
 export interface DeliveryDrop {
@@ -19,72 +43,33 @@ export interface SubscriptionPlan {
   days: SubscriptionDayPlan[];
   deliveries: DeliveryDrop[];
   totalCostTHB: number;
+  hasConflicts: boolean; // true if any day contains a dish the customer excluded
 }
-
-// How far a plan's score may exceed the best-matching plan's score and still
-// be considered a valid "close enough" candidate — mirrors dayPlan.ts.
-const SCORE_TOLERANCE = 0.15;
-
-// How many distinct close-fit combinations to rotate through across the
-// subscription, so a multi-day order isn't just one meal repeated forever.
-const VARIETY_POOL_SIZE = 5;
 
 // Days per delivery drop — batches meals into a handful of drop-offs per
 // week (growfood-style) instead of one delivery every single day, which
 // keeps courier trips economical for a Thailand launch.
 const DROP_SIZE_DAYS = 3;
 
-function rankedCandidates(
-  meals: MealNutrition[],
-  targetKcal: number,
-  targetProteinG: number,
-  restrictions: Restriction[]
-): DayPlan[] {
-  const fits = (m: MealNutrition) => restrictions.every((r) => m.meal.restrictions.includes(r));
-  const breakfasts = meals.filter((m) => m.meal.mealType === "breakfast" && fits(m));
-  const mains = meals.filter((m) => m.meal.mealType === "main" && fits(m));
-  if (breakfasts.length === 0 || mains.length === 0) return [];
+// A lunch-only day is one standalone meal, not the full day's calorie
+// target — sized as a generous but realistic single sitting. Independent of
+// pricing.ts's LUNCH_ONLY_SHARE, which is a cost decision, not a nutrition one.
+export const LUNCH_SHARE_OF_DAILY_CALORIES = 0.37;
 
-  const candidates: DayPlan[] = [];
-  for (const breakfast of breakfasts) {
-    for (const lunch of mains) {
-      for (const dinner of mains) {
-        const entries: DayPlanEntry[] = [
-          { slot: "breakfast", meal: breakfast },
-          { slot: "lunch", meal: lunch },
-          { slot: "dinner", meal: dinner },
-        ];
-        const totalKcal = entries.reduce((acc, e) => acc + e.meal.totals.kcal, 0);
-        const totalProteinG = entries.reduce((acc, e) => acc + e.meal.totals.proteinG, 0);
-        const totalCostTHB = entries.reduce((acc, e) => acc + e.meal.costTHB, 0);
-        const kcalError = Math.abs(totalKcal - targetKcal) / targetKcal;
-        const proteinError = Math.abs(totalProteinG - targetProteinG) / targetProteinG;
+// Date.getDay() is 0=Sunday..6=Saturday; WEEK_DAYS in weeklyMenu.ts is Monday-first.
+const JS_DAY_TO_WEEKDAY: WeekDay[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-        candidates.push({
-          entries,
-          totalKcal: Math.round(totalKcal),
-          totalProteinG: Math.round(totalProteinG * 10) / 10,
-          totalCostTHB,
-          score: kcalError + proteinError,
-        });
-      }
-    }
-  }
-  return candidates.sort((a, b) => a.score - b.score);
-}
-
-function buildDeliverySchedule(totalDays: number, startDate: Date): DeliveryDrop[] {
+function buildDeliverySchedule(days: SubscriptionDayPlan[]): DeliveryDrop[] {
   const drops: DeliveryDrop[] = [];
-  let dayCursor = 1;
+  let cursor = 0;
   let dropNumber = 1;
 
-  while (dayCursor <= totalDays) {
-    const size = Math.min(DROP_SIZE_DAYS, totalDays - dayCursor + 1);
-    const dayNumbers = Array.from({ length: size }, (_, j) => dayCursor + j);
+  while (cursor < days.length) {
+    const size = Math.min(DROP_SIZE_DAYS, days.length - cursor);
+    const chunk = days.slice(cursor, cursor + size);
+    const dayNumbers = chunk.map((d) => d.dayNumber);
 
-    const deliveryDate = new Date(startDate);
-    deliveryDate.setDate(deliveryDate.getDate() + dayCursor);
-
+    const deliveryDate = new Date(chunk[0].date);
     const cutoffAt = new Date(deliveryDate);
     cutoffAt.setDate(cutoffAt.getDate() - 1);
     cutoffAt.setHours(18, 0, 0, 0);
@@ -96,7 +81,7 @@ function buildDeliverySchedule(totalDays: number, startDate: Date): DeliveryDrop
       cutoffAt: cutoffAt.toISOString(),
     });
 
-    dayCursor += size;
+    cursor += size;
     dropNumber += 1;
   }
 
@@ -104,39 +89,82 @@ function buildDeliverySchedule(totalDays: number, startDate: Date): DeliveryDrop
 }
 
 /**
- * Builds a full subscription's worth of day plans (one per day of the
- * chosen duration) plus a batched delivery schedule. Rotates through the
- * top few close-fitting breakfast/lunch/dinner combinations so a longer
- * subscription isn't the exact same day repeated on loop. Returns null if
- * no combination of the given meals satisfies the restrictions at all.
+ * Builds a subscription's worth of day plans by walking the fixed weekly
+ * menu (weeklyMenu.ts) starting from the actual weekday of `startDate`,
+ * skipping Sunday unless `includeSunday` is set, until `totalMealDays` days
+ * are filled. `menuType === "lunchOnly"` includes just the lunch slot,
+ * scaled to a single-meal-sized share of the calorie target rather than the
+ * full day. Flags `hasExcludedIngredient` per day (and `hasConflicts`
+ * overall) instead of searching for a substitute, since the fixed menu has
+ * no per-customer swaps yet.
  */
 export function composeSubscriptionPlan(
-  meals: MealNutrition[],
+  weeklyMenu: Record<WeekDay, WeeklyDishNutrition[]>,
   targetKcal: number,
-  targetProteinG: number,
   restrictions: Restriction[],
-  variant: PlanVariant,
-  totalDays: number,
+  totalMealDays: number,
+  menuType: MenuType,
+  includeSunday: boolean,
   startDate: Date = new Date()
-): SubscriptionPlan | null {
-  const sorted = rankedCandidates(meals, targetKcal, targetProteinG, restrictions);
-  if (sorted.length === 0) return null;
+): SubscriptionPlan {
+  let hasConflicts = false;
+  const days: SubscriptionDayPlan[] = [];
+  let calendarOffset = 0;
 
-  const bestScore = sorted[0].score;
-  const closeEnough = sorted.filter((c) => c.score <= bestScore + SCORE_TOLERANCE);
+  while (days.length < totalMealDays) {
+    const date = new Date(startDate);
+    date.setDate(date.getDate() + calendarOffset);
+    const weekDay = JS_DAY_TO_WEEKDAY[date.getDay()];
+    calendarOffset++;
 
-  const pool =
-    variant === "saver"
-      ? [...closeEnough].sort((a, b) => a.totalCostTHB - b.totalCostTHB).slice(0, VARIETY_POOL_SIZE)
-      : sorted.slice(0, VARIETY_POOL_SIZE);
+    if (weekDay === "sun" && !includeSunday) continue;
 
-  const days: SubscriptionDayPlan[] = Array.from({ length: totalDays }, (_, i) => ({
-    ...pool[i % pool.length],
-    dayNumber: i + 1,
-  }));
+    const dayDishes = weeklyMenu[weekDay];
+    const bySlot = {} as Record<WeeklySlot, WeeklyDishNutrition>;
+    for (const d of dayDishes) bySlot[d.dish.slot] = d;
+
+    const slotsForDay: WeeklySlot[] = menuType === "lunchOnly" ? ["lunch"] : WEEKLY_SLOTS;
+    const dayTargetKcal = menuType === "lunchOnly" ? targetKcal * LUNCH_SHARE_OF_DAILY_CALORIES : targetKcal;
+
+    const baseDayKcal = slotsForDay.reduce((acc, slot) => acc + (bySlot[slot]?.totals.kcal ?? 0), 0);
+    const scaleFactor = baseDayKcal > 0 ? dayTargetKcal / baseDayKcal : 1;
+
+    const entries: SubscriptionDayEntry[] = slotsForDay
+      .filter((slot) => bySlot[slot])
+      .map((slot) => {
+        const dish = bySlot[slot];
+        const grams = dish.dish.ingredients.reduce((acc, ing) => acc + ing.grams, 0);
+        return {
+          slot,
+          dish,
+          scaledKcal: Math.round(dish.totals.kcal * scaleFactor),
+          scaledProteinG: Math.round(dish.totals.proteinG * scaleFactor * 10) / 10,
+          scaledGrams: Math.round(grams * scaleFactor),
+        };
+      });
+
+    const dayHasConflict = entries.some((e) => !restrictions.every((r) => e.dish.dish.restrictions.includes(r)));
+    if (dayHasConflict) hasConflicts = true;
+
+    const totalCostTHB = entries.reduce((acc, e) => {
+      const baseGrams = e.dish.dish.ingredients.reduce((a, ing) => a + ing.grams, 0) || 1;
+      return acc + e.dish.costTHB * (e.scaledGrams / baseGrams);
+    }, 0);
+
+    days.push({
+      dayNumber: days.length + 1,
+      weekDay,
+      date: date.toISOString().slice(0, 10),
+      entries,
+      totalKcal: Math.round(entries.reduce((acc, e) => acc + e.scaledKcal, 0)),
+      totalProteinG: Math.round(entries.reduce((acc, e) => acc + e.scaledProteinG, 0) * 10) / 10,
+      totalCostTHB: Math.round(totalCostTHB),
+      hasExcludedIngredient: dayHasConflict,
+    });
+  }
 
   const totalCostTHB = days.reduce((acc, d) => acc + d.totalCostTHB, 0);
-  const deliveries = buildDeliverySchedule(totalDays, startDate);
+  const deliveries = buildDeliverySchedule(days);
 
-  return { days, deliveries, totalCostTHB };
+  return { days, deliveries, totalCostTHB, hasConflicts };
 }

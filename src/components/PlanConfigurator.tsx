@@ -1,19 +1,15 @@
 "use client";
 
 import { useMemo } from "react";
-import {
-  CALORIE_PLANS,
-  DURATIONS,
-  PROTEIN_PLANS,
-  RESTRICTIONS,
-  calculateMacros,
-  calculateMicronutrients,
-} from "@/lib/nutrition";
+import { CALORIE_PLANS, DURATIONS, MenuType, calculateMacros, calculateMicronutrients } from "@/lib/nutrition";
 import { calculatePrice } from "@/lib/pricing";
-import { formatTemplate } from "@/i18n/types";
+import { findUnsatisfiableSlots, PlanSlot } from "@/lib/mealPlanGenerator";
+import { RECIPES } from "@/lib/recipes";
 import { useI18n } from "@/i18n/LocaleProvider";
+import { formatTemplate } from "@/i18n/types";
 import { usePlanSelection } from "@/lib/PlanSelectionContext";
 import NutritionDashboard from "./NutritionDashboard";
+import ExclusionPicker from "./ExclusionPicker";
 
 function PillGroup<T extends string | number>({
   options,
@@ -46,6 +42,8 @@ function PillGroup<T extends string | number>({
   );
 }
 
+const MENU_TYPES: MenuType[] = ["full", "lunchOnly"];
+
 export default function PlanConfigurator() {
   const { t } = useI18n();
   const {
@@ -53,20 +51,34 @@ export default function PlanConfigurator() {
     setDuration,
     calories,
     setCalories,
-    proteinPlan,
-    setProteinPlan,
-    bodyWeightKg,
-    setBodyWeightKg,
+    menuType,
+    setMenuType,
+    includeSunday,
+    setIncludeSunday,
     restrictions,
-    toggleRestriction,
   } = usePlanSelection();
 
-  const macros = useMemo(
-    () => calculateMacros(calories, proteinPlan, bodyWeightKg),
-    [calories, proteinPlan, bodyWeightKg]
-  );
+  const macros = useMemo(() => calculateMacros(calories), [calories]);
   const micros = useMemo(() => calculateMicronutrients(calories), [calories]);
-  const price = useMemo(() => calculatePrice(calories, duration), [calories, duration]);
+  const price = useMemo(
+    () => calculatePrice(calories, duration, menuType, includeSunday),
+    [calories, duration, menuType, includeSunday]
+  );
+
+  // Synchronous, client-side — restriction/slot matching doesn't need
+  // resolved nutrition data (see mealPlanGenerator.ts), so this can run on
+  // every restriction toggle without an async round-trip.
+  const unsatisfiableSlots = useMemo(
+    () => findUnsatisfiableSlots(RECIPES, Array.from(restrictions), menuType),
+    [restrictions, menuType]
+  );
+
+  const slotLabel: Record<PlanSlot, string> = {
+    breakfast: t.sampleMenu.slotBreakfast,
+    lunch: t.sampleMenu.slotLunch,
+    snack: t.weeklyMenu.slotSnack,
+    dinner: t.sampleMenu.slotDinner,
+  };
 
   return (
     <section id="configurator" className="mx-auto max-w-6xl px-6 py-24">
@@ -100,45 +112,40 @@ export default function PlanConfigurator() {
           </div>
 
           <div>
-            <h3 className="font-semibold mb-3">{t.configurator.proteinPlan}</h3>
+            <h3 className="font-semibold mb-3">{t.configurator.menuType}</h3>
             <PillGroup
-              options={PROTEIN_PLANS}
-              value={proteinPlan}
-              onChange={setProteinPlan}
-              render={(p) => formatTemplate(t.configurator.proteinPlanOption, { value: p })}
+              options={MENU_TYPES}
+              value={menuType}
+              onChange={setMenuType}
+              render={(m) => t.configurator.menuTypeOptions[m]}
             />
-            <label className="mt-4 flex items-center gap-3 text-sm text-[var(--color-text-muted)]">
-              {t.configurator.yourBodyweight}
-              <input
-                type="number"
-                min={30}
-                max={200}
-                value={bodyWeightKg}
-                onChange={(e) => setBodyWeightKg(Number(e.target.value) || 0)}
-                className="w-20 rounded-lg border border-[var(--color-border-light)] bg-[var(--color-elevated-light)] px-3 py-1.5 text-[var(--foreground)]"
-              />
-              {t.configurator.kg}
-            </label>
           </div>
 
           <div>
             <h3 className="font-semibold mb-3">{t.configurator.dietaryRestrictions}</h3>
-            <div className="flex flex-wrap gap-2">
-              {RESTRICTIONS.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  onClick={() => toggleRestriction(r.id)}
-                  className={`rounded-full px-4 py-2 text-sm font-medium border transition-colors ${
-                    restrictions.has(r.id)
-                      ? "bg-[var(--color-accent-muted)] border-[var(--color-border-accent)] text-[var(--color-accent)]"
-                      : "border-[var(--color-border-light)] text-[var(--color-text-muted)] hover:border-[var(--color-accent)]"
-                  }`}
-                >
-                  {t.configurator.restrictions[r.id]}
-                </button>
-              ))}
-            </div>
+            <ExclusionPicker />
+            {unsatisfiableSlots.length > 0 && (
+              <p className="mt-3 text-sm text-[var(--color-error)]">
+                {formatTemplate(t.configurator.restrictionsUnsatisfiable, {
+                  slots: unsatisfiableSlots.map((s) => slotLabel[s]).join(", "),
+                })}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeSunday}
+                onChange={(e) => setIncludeSunday(e.target.checked)}
+                className="mt-1 h-4 w-4 accent-[var(--color-accent)]"
+              />
+              <span>
+                <span className="font-semibold block">{t.configurator.includeSunday}</span>
+                <span className="text-sm text-[var(--color-text-muted)]">{t.configurator.includeSundayNote}</span>
+              </span>
+            </label>
           </div>
         </div>
 

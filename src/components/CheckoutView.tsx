@@ -6,10 +6,9 @@ import Script from "next/script";
 import { useI18n } from "@/i18n/LocaleProvider";
 import { usePlanSelection } from "@/lib/PlanSelectionContext";
 import { formatTemplate } from "@/i18n/types";
-import { calculateMacros } from "@/lib/nutrition";
 import { calculatePrice, formatTHB } from "@/lib/pricing";
-import { composeSubscriptionPlan, PlanVariant } from "@/lib/weekPlan";
-import { MealNutrition } from "@/lib/meals";
+import { composeSubscriptionPlan } from "@/lib/weekPlan";
+import { WeekDay, WeeklyDishNutrition } from "@/lib/weeklyMenu";
 
 const OMISE_PUBLIC_KEY = process.env.NEXT_PUBLIC_OMISE_PUBLIC_KEY;
 
@@ -25,13 +24,12 @@ const inputClass =
   "w-full rounded-xl px-4 py-2.5 border border-[var(--color-border-light)] bg-[var(--color-elevated-light)] outline-none focus:border-[var(--color-accent)]";
 const labelClass = "block text-sm font-medium mb-1.5";
 
-export default function CheckoutView({ meals }: { meals: MealNutrition[] }) {
+export default function CheckoutView({ menu }: { menu: Record<WeekDay, WeeklyDishNutrition[]> }) {
   const { t } = useI18n();
   const router = useRouter();
-  const { duration, calories, proteinPlan, bodyWeightKg, restrictions } = usePlanSelection();
+  const { duration, calories, menuType, includeSunday, restrictions } = usePlanSelection();
   const restrictionsArr = useMemo(() => Array.from(restrictions), [restrictions]);
 
-  const [planVariant, setPlanVariant] = useState<PlanVariant>("recommended");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("promptpay");
   const [status, setStatus] = useState<Status>("idle");
   const [errorMsg, setErrorMsg] = useState("");
@@ -52,14 +50,13 @@ export default function CheckoutView({ meals }: { meals: MealNutrition[] }) {
   const [cardExpiry, setCardExpiry] = useState("");
   const [cardCvc, setCardCvc] = useState("");
 
-  const price = useMemo(() => calculatePrice(calories, duration), [calories, duration]);
-  const targetProteinG = useMemo(
-    () => calculateMacros(calories, proteinPlan, bodyWeightKg).proteinG,
-    [calories, proteinPlan, bodyWeightKg]
+  const price = useMemo(
+    () => calculatePrice(calories, duration, menuType, includeSunday),
+    [calories, duration, menuType, includeSunday]
   );
   const plan = useMemo(
-    () => composeSubscriptionPlan(meals, calories, targetProteinG, restrictionsArr, planVariant, price.days),
-    [meals, calories, targetProteinG, restrictionsArr, planVariant, price.days]
+    () => composeSubscriptionPlan(menu, calories, restrictionsArr, price.days, menuType, includeSunday),
+    [menu, calories, restrictionsArr, price.days, menuType, includeSunday]
   );
 
   async function handleSubmit(e: FormEvent) {
@@ -110,10 +107,9 @@ export default function CheckoutView({ meals }: { meals: MealNutrition[] }) {
           },
           duration,
           calories,
-          proteinPlan,
-          bodyWeightKg,
+          menuType,
+          includeSunday,
           restrictions: restrictionsArr,
-          planVariant,
           paymentMethod,
           omiseToken,
           referralCode: referralCode || undefined,
@@ -327,7 +323,7 @@ export default function CheckoutView({ meals }: { meals: MealNutrition[] }) {
 
           <button
             type="submit"
-            disabled={status === "submitting"}
+            disabled={status === "submitting" || plan.hasConflicts}
             className="w-full rounded-full bg-[var(--color-accent)] text-[var(--color-on-accent)] font-semibold px-6 py-3.5 hover:bg-[var(--color-accent-hover)] transition-colors disabled:opacity-60"
           >
             {status === "submitting" ? t.checkout.placingOrder : t.checkout.placeOrder}
@@ -339,57 +335,30 @@ export default function CheckoutView({ meals }: { meals: MealNutrition[] }) {
           <p className="text-sm text-[var(--color-text-muted)] mb-4" dir="ltr">
             {formatTemplate(t.checkout.planLine, {
               calories,
-              protein: proteinPlan,
+              menuType: t.configurator.menuTypeOptions[menuType],
               duration: t.configurator.durations[duration],
             })}
           </p>
 
-          <div className="flex gap-2 mb-4">
-            <button
-              type="button"
-              onClick={() => setPlanVariant("recommended")}
-              className={`flex-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                planVariant === "recommended"
-                  ? "bg-[var(--color-accent-muted)] text-[var(--color-accent)]"
-                  : "bg-[var(--color-surface-light)] text-[var(--color-text-muted)]"
-              }`}
-            >
-              {t.sampleMenu.recommendedPlan}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPlanVariant("saver")}
-              className={`flex-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                planVariant === "saver"
-                  ? "bg-[var(--color-success)]/15 text-[var(--color-success)]"
-                  : "bg-[var(--color-surface-light)] text-[var(--color-text-muted)]"
-              }`}
-            >
-              {t.sampleMenu.saverPlan}
-            </button>
-          </div>
+          <p className="text-sm font-semibold tracking-wide text-[var(--color-text-faint)] uppercase mb-2">
+            {t.checkout.deliveryScheduleHeading}
+          </p>
+          <ul className="space-y-1.5 mb-4 text-sm">
+            {plan.deliveries.map((drop) => (
+              <li key={drop.dropNumber} className="flex justify-between">
+                <span className="text-[var(--color-text-muted)]">
+                  {formatTemplate(t.checkout.deliveryDropLabel, {
+                    number: drop.dropNumber,
+                    date: drop.deliveryDate,
+                    days: dayRangeLabel(drop.dayNumbers),
+                  })}
+                </span>
+              </li>
+            ))}
+          </ul>
 
-          {plan ? (
-            <>
-              <p className="text-sm font-semibold tracking-wide text-[var(--color-text-faint)] uppercase mb-2">
-                {t.checkout.deliveryScheduleHeading}
-              </p>
-              <ul className="space-y-1.5 mb-4 text-sm">
-                {plan.deliveries.map((drop) => (
-                  <li key={drop.dropNumber} className="flex justify-between">
-                    <span className="text-[var(--color-text-muted)]">
-                      {formatTemplate(t.checkout.deliveryDropLabel, {
-                        number: drop.dropNumber,
-                        date: drop.deliveryDate,
-                        days: dayRangeLabel(drop.dayNumbers),
-                      })}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            <p className="text-sm text-[var(--color-text-faint)] mb-4">{t.sampleMenu.noPlanAvailable}</p>
+          {plan.hasConflicts && (
+            <p className="text-sm text-[var(--color-error)] mb-4">{t.sampleMenu.noPlanAvailable}</p>
           )}
 
           <div className="border-t border-[var(--color-border-light)] pt-4 flex items-baseline justify-between">
